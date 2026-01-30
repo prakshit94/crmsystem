@@ -49,12 +49,79 @@
 <body>
 
 @php
-    // Extract first 6-digit PIN from address
-    preg_match('/\b\d{6}\b/', $slip->address ?? '', $pinMatch);
-    $pin = $pinMatch[0] ?? '';
+    /**
+     * Extract only value after first colon
+     */
+    function val($line) {
+        return trim(preg_replace('/^[^:]*:\s*/', '', $line));
+    }
 
-    // Split address into lines
-    $addressLines = preg_split('/\r\n|\r|\n/', $slip->address ?? '');
+    /**
+     * Display helper – always show NA if empty/null
+     */
+    function show($value) {
+        $value = trim((string) $value);
+        return $value !== '' ? $value : 'NA';
+    }
+
+    // Initialize defaults
+    $data = [
+        'address'     => '',
+        'landmark'    => '',
+        'post_office' => '',
+        'village'     => '',
+        'taluka'      => '',
+        'district'    => '',
+        'state'       => '',
+        'pincode'     => '',
+        'country'     => 'India',
+    ];
+
+    $lines = preg_split('/\r\n|\r|\n/', $slip->address ?? '');
+
+    foreach ($lines as $line) {
+        $line = trim($line);
+        if ($line === '') continue;
+
+        // Ignore noise
+        if (preg_match('/^(label|name|phone)/i', $line)) continue;
+
+        if (preg_match('/^address(\s+line\s*1)?\s*:/i', $line)) {
+            $data['address'] = val($line);
+        }
+        elseif (preg_match('/^landmark\s*:/i', $line)) {
+            $data['landmark'] = val($line);
+        }
+        elseif (preg_match('/^post office\s*:/i', $line)) {
+            $data['post_office'] = val($line);
+        }
+        elseif (preg_match('/^village\s*:/i', $line)) {
+            $data['village'] = val($line);
+        }
+        elseif (preg_match('/^taluka\s*:/i', $line)) {
+            $data['taluka'] = val($line);
+        }
+        elseif (preg_match('/^district\s*:/i', $line)) {
+            $data['district'] = val($line);
+        }
+        elseif (preg_match('/^state\s*/i', $line)) {
+            preg_match('/\b\d{6}\b/', $line, $m);
+            $data['pincode'] = $m[0] ?? '';
+
+            $state = val($line);
+            $state = preg_replace('/\b\d{6}\b/', '', $state);
+            $data['state'] = trim($state, ' -');
+        }
+        elseif (preg_match('/^country\s*:/i', $line)) {
+            $data['country'] = val($line);
+        }
+    }
+
+    // Fallback pincode anywhere
+    if ($data['pincode'] === '') {
+        preg_match('/\b\d{6}\b/', $slip->address ?? '', $m);
+        $data['pincode'] = $m[0] ?? '';
+    }
 @endphp
 
 <div class="label">
@@ -62,7 +129,7 @@
     <!-- Header -->
     <div class="row">
         <div class="col big">
-            Pincode: {{ $pin }}
+            Pincode: {{ show($data['pincode']) }}
         </div>
         <div class="col right big">
             COD Amount: Rs.{{ number_format($slip->cod_amount) }}
@@ -75,113 +142,32 @@
     </div>
 
     <div class="center muted" style="margin-top:4px;">
-        Payment Office : {{ $slip->payment_office ?? 'Rajkot H.O.' }} <br>
+        Payment Office : {{ $slip->payment_office ?? 'Rajkot H.O.' }}<br>
         Register No / E-Biller ID : {{ $slip->customer_id }}
     </div>
 
     <div class="divider"></div>
 
-    <!-- To -->
+    <!-- TO -->
     <div class="box">
         <strong>To,</strong><br>
-        <strong>Name:</strong> {{ $slip->customer_name }}<br>
+        <strong>Name:</strong> {{ show($slip->customer_name) }}<br>
 
-        @php $addressPrinted = false; @endphp
+        <strong>Address:</strong> {{ show($data['address']) }}<br>
+        <strong>Landmark:</strong> {{ show($data['landmark']) }}<br>
+        <strong>Post Office:</strong> {{ show($data['post_office']) }}<br>
+        <strong>Village:</strong> {{ show($data['village']) }}<br>
+        <strong>Taluka:</strong> {{ show($data['taluka']) }}<br>
+        <strong>District:</strong> {{ show($data['district']) }}<br>
+        <strong>State:</strong> {{ show($data['state']) }}<br>
+        <strong>Pincode:</strong> {{ show($data['pincode']) }}<br>
+        <strong>Country:</strong> {{ show($data['country']) }}<br>
 
-        @foreach($addressLines as $line)
-    @php $line = trim($line); @endphp
-    @if($line !== '')
-
-        {{-- Handle "State & Pincode" --}}
-        @if(stripos($line, 'state') === 0)
-            @php
-                $clean = preg_replace('/^state\s*&?\s*pincode\s*:?/i', '', $line);
-                $clean = trim($clean);
-
-                // Extract PIN if present
-                preg_match('/\b\d{6}\b/', $clean, $m);
-                $pin2 = $m[0] ?? '';
-
-                // Remove PIN from state text
-                $state = trim(str_replace($pin2, '', $clean), " -");
-            @endphp
-
-            @if($state)
-                <strong>State:</strong> {{ $state }}<br>
-            @endif
-
-            @if($pin2)
-                <strong>Pincode:</strong> {{ $pin2 }}<br>
-            @endif
-
-        {{-- Normalize "Address Line 1" --}}
-        @elseif(stripos($line, 'address line 1') === 0)
-            @php [$k, $v] = explode(':', $line, 2); @endphp
-            <strong>Address:</strong> {{ trim($v) }}<br>
-            @php $addressPrinted = true; @endphp
-
-        {{-- Landmark --}}
-        @elseif(stripos($line, 'landmark') === 0)
-            @php [$k, $v] = explode(':', $line, 2); @endphp
-            <strong>Landmark:</strong> {{ trim($v) }}<br>
-
-        {{-- Post Office --}}
-        @elseif(stripos($line, 'post office') === 0)
-            @php [$k, $v] = explode(':', $line, 2); @endphp
-            <strong>Post Office:</strong> {{ trim($v) }}<br>
-
-        {{-- Country --}}
-        @elseif(stripos($line, 'country') === 0)
-            @php [$k, $v] = explode(':', $line, 2); @endphp
-            <strong>Country:</strong> {{ trim($v) }}<br>
-
-        {{-- Any other Key: Value --}}
-        @elseif(strpos($line, ':') !== false)
-            @php [$k, $v] = explode(':', $line, 2); @endphp
-            <strong>{{ trim($k) }}:</strong> {{ trim($v) }}<br>
-
-        {{-- First plain line becomes Address --}}
-        @elseif(!$addressPrinted)
-            <strong>Address:</strong> {{ $line }}<br>
-            @php $addressPrinted = true; @endphp
-        @endif
-
-    @endif
-@endforeach
-
-
-        {{-- Structured fallbacks --}}
-        @if(!empty($slip->village))
-            <strong>Village:</strong> {{ $slip->village }}<br>
-        @endif
-
-        @if(!empty($slip->taluka))
-            <strong>Taluka:</strong> {{ $slip->taluka }}<br>
-        @endif
-
-        @if(!empty($slip->district))
-            <strong>District:</strong> {{ $slip->district }}<br>
-        @endif
-
-        @if(!empty($slip->post_office))
-            <strong>Post Office:</strong> {{ $slip->post_office }}<br>
-        @endif
-
-        @if(!empty($slip->state))
-            <strong>State:</strong> {{ $slip->state }}<br>
-        @endif
-
-        @if(!empty($slip->pincode))
-            <strong>Pincode:</strong> {{ $slip->pincode }}<br>
-        @endif
-
-        <strong>Contact Number:</strong> {{ $slip->mobile }}<br>
-        @if($slip->alt_mobile)
-            <strong>Relative Phone:</strong> {{ $slip->alt_mobile }}<br>
-        @endif
+        <strong>Contact Number:</strong> {{ show($slip->mobile) }}<br>
+        <strong>Relative Phone:</strong> {{ show($slip->alt_mobile) }}<br>
     </div>
 
-    <!-- From -->
+    <!-- FROM -->
     <div class="box">
         <strong>From,</strong><br>
         <strong>Krushify Agro Pvt. Ltd.</strong><br>
@@ -196,7 +182,7 @@
 
     <div class="divider"></div>
 
-    <!-- Footer -->
+    <!-- FOOTER -->
     <div class="muted center">
         If article undelivered, please arrange return to Rajkot H.O.<br>
         “I hereby certify that this article does not contain any dangerous or prohibited goods according to Indian Post rules.”
